@@ -38,6 +38,7 @@
   }
   button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
   button:disabled { opacity: 0.4; }
+  textarea.note { display: block; width: 100%; min-height: 64px; margin: 0 0 12px; font-size: 15px; resize: vertical; }
   ul.fixed { margin: 0; padding-left: 20px; }
   ul.fixed span { color: var(--muted); font-size: 14px; }
   .question { padding: 10px 0; border-top: 1px solid var(--line); }
@@ -55,8 +56,11 @@
   table { border-collapse: collapse; font-size: 13px; white-space: nowrap; }
   th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; }
   th { background: var(--bg); }
+  th.group { text-align: center; border-left: 2px solid var(--line); }
+  .start { border-left: 2px solid var(--line); }
+  tr.week-start td { border-top: 2px solid var(--muted); }
   tr:last-child td { border-bottom: 0; }
-  textarea { width: 100%; height: 120px; margin-top: 12px; font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: pre; }
+  textarea.text { width: 100%; height: 120px; margin-top: 12px; font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: pre; }
   #status { color: var(--muted); font-size: 14px; margin: 8px 0 0; min-height: 20px; }
   footer {
     position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px;
@@ -89,6 +93,7 @@
   <section>
     <h2>Daily</h2>
     <p class="hint">Always asked first.</p>
+    <textarea class="note" id="note0" maxlength="500" placeholder="Description: what this category means to you" aria-label="Description of Daily"></textarea>
     <ul class="fixed">
       <li>Urge to commit suicide <span>(0&ndash;5)</span></li>
       <li>Taken prescribed meds <span>(yes / no)</span></li>
@@ -99,6 +104,7 @@
   <section>
     <h2>Thoughts, Sensations, Emotions</h2>
     <p class="hint">What you want to track each day in this part of the card.</p>
+    <textarea class="note" id="note1" maxlength="500" placeholder="Description: what this category means to you" aria-label="Description of Thoughts, Sensations, Emotions"></textarea>
     <div id="list1"></div>
     <button type="button" class="add" data-section="1">Add a question</button>
   </section>
@@ -106,13 +112,14 @@
   <section>
     <h2>Social Signaling</h2>
     <p class="hint">Social signaling behaviours you want to track each day.</p>
+    <textarea class="note" id="note2" maxlength="500" placeholder="Description: what this category means to you" aria-label="Description of Social Signaling"></textarea>
     <div id="list2"></div>
     <button type="button" class="add" data-section="2">Add a question</button>
   </section>
 
   <section>
     <h2>Reports</h2>
-    <p class="hint">One row per day, one column per question. Reports use what is already saved, including questions you have since removed.</p>
+    <p class="hint">Laid out like the paper RO diary card: one card per week, questions grouped by category, category descriptions underneath. Reports use what is already saved, including questions you have since removed.</p>
     <label class="field"><span>Week starts on</span>
       <select id="weekStart">
         <option value="1">Monday</option>
@@ -129,12 +136,12 @@
     <div id="report" hidden>
       <div class="table-wrap"><table id="preview"></table></div>
       <div class="buttons">
-        <button type="button" id="download">Download .csv</button>
+        <button type="button" id="download">Save .xlsx</button>
         <button type="button" id="share" hidden>Share&hellip;</button>
         <button type="button" id="copy">Copy for spreadsheet</button>
       </div>
       <p id="status" role="status"></p>
-      <textarea id="csv" readonly aria-label="Report as CSV"></textarea>
+      <textarea class="text" id="text" readonly aria-label="Report as text"></textarea>
     </div>
   </section>
 </main>
@@ -146,13 +153,23 @@
   'use strict';
 
   var MAX_CUSTOM = 24;
+  var MAX_NOTE = 500;
   var FIXED = [
     { id: 1, type: 0, label: 'Urge to commit suicide' },
     { id: 2, type: 1, label: 'Taken prescribed meds' },
     { id: 3, type: 1, label: 'Other drugs & alcohol' }
   ];
+  // Section ids match the watch: 0 is the fixed daily block, 1 and 2 hold custom questions.
+  var CATEGORIES = [
+    { id: 0, name: 'Daily' },
+    { id: 1, name: 'Thoughts, Sensations, Emotions' },
+    { id: 2, name: 'Social Signaling' }
+  ];
   var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  // Day names as printed on the paper card.
+  var CARD_DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THUR', 'FRI', 'SAT'];
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
   // Replaced with real data by the phone app. Opening this file directly in a
   // browser leaves the placeholder in place and shows sample data instead.
@@ -161,12 +178,17 @@
   var state = standalone ? sampleState() : injected;
   var settings = state.settings;
   var entries = state.entries || {};
+  var notes = {};
+  CATEGORIES.forEach(function (cat) {
+    var saved = settings.categoryNotes && settings.categoryNotes[cat.id];
+    notes[cat.id] = typeof saved === 'string' ? saved : '';
+  });
 
   // Questions being edited. Archived ones are only used for report headings.
   var questions = settings.questions.filter(function (q) { return !q.archived; })
     .map(function (q) { return { id: q.id, section: q.section, type: q.type, label: q.label }; });
 
-  var current = null; // the report on screen: { name, rows }
+  var current = null; // the report on screen
 
   function $(id) { return document.getElementById(id); }
 
@@ -207,37 +229,73 @@
 
   // ----------------------------------------------------------------- reports
 
-  function columnsFor(keys) {
+  // The report's columns, grouped by category in the order of the settings page.
+  function reportGroups(keys) {
     var used = {};
     keys.forEach(function (key) {
       Object.keys(entries[key] || {}).forEach(function (id) { used[id] = true; });
     });
-    var bySection = function (section) {
-      return questions.filter(function (q) { return q.section === section && q.label.trim(); });
-    };
-    var columns = FIXED.concat(bySection(1), bySection(2));
-    // Removed questions still get a column when the period has answers for them.
-    settings.questions.forEach(function (q) {
-      if (q.archived && used[q.id]) columns.push(q);
-    });
-    return columns;
+    return CATEGORIES.map(function (cat) {
+      var columns;
+      if (cat.id === 0) {
+        columns = FIXED.slice();
+      } else {
+        columns = questions.filter(function (q) { return q.section === cat.id && q.label.trim(); });
+        // Removed questions still get a column when the period has answers for them.
+        settings.questions.forEach(function (q) {
+          if (q.archived && used[q.id] && q.section === cat.id) columns.push(q);
+        });
+      }
+      return { id: cat.id, name: cat.name, note: notes[cat.id].trim(), columns: columns };
+    }).filter(function (group) { return group.columns.length; });
+  }
+
+  // firstWeek: the first day of the first week; weeks: how many weekly cards.
+  function buildReport(name, firstWeek, weeks) {
+    var list = [];
+    var keys = [];
+    for (var w = 0; w < weeks; w++) {
+      var start = addDays(firstWeek, w * 7);
+      var days = [];
+      for (var d = 0; d < 7; d++) {
+        var day = addDays(start, d);
+        days.push(day);
+        keys.push(toKey(day));
+      }
+      list.push({ start: start, days: days });
+    }
+    return { name: name, groups: reportGroups(keys), weeks: list };
   }
 
   function cell(question, answers) {
     var value = answers ? answers[question.id] : undefined;
     if (value === undefined || value === null) return '';
-    if (question.type === 1) return value ? 'Yes' : 'No';
-    return String(value / 2);
+    if (question.type === 1) return value ? 'Y' : 'N';
+    return value / 2;
   }
 
-  function buildRows(first, last) {
-    var days = [];
-    for (var d = first; d <= last; d = addDays(d, 1)) days.push(d);
-    var columns = columnsFor(days.map(toKey));
-    var rows = [['Date'].concat(columns.map(function (q) { return q.label.trim(); }))];
-    days.forEach(function (day) {
-      var answers = entries[toKey(day)];
-      rows.push([formatDate(day)].concat(columns.map(function (q) { return cell(q, answers); })));
+  function typeName(question) { return question.type === 1 ? 'Y/N' : '0-5'; }
+
+  // The report as plain rows for copying: a category row, a question row, one row per day.
+  function flatRows(report) {
+    var top = [''];
+    var head = ['Date'];
+    report.groups.forEach(function (group) {
+      group.columns.forEach(function (q, i) {
+        top.push(i === 0 ? group.name : '');
+        head.push(q.label.trim() + ' (' + typeName(q) + ')');
+      });
+    });
+    var rows = [top, head];
+    report.weeks.forEach(function (week) {
+      week.days.forEach(function (day) {
+        var answers = entries[toKey(day)];
+        var row = [formatDate(day)];
+        report.groups.forEach(function (group) {
+          group.columns.forEach(function (q) { row.push(String(cell(q, answers))); });
+        });
+        rows.push(row);
+      });
     });
     return rows;
   }
@@ -252,19 +310,41 @@
     }).join('\r\n') + '\r\n';
   }
 
-  function showReport(name, rows) {
-    current = { name: name, rows: rows };
+  function showReport(report) {
+    current = report;
     var table = $('preview');
     table.textContent = '';
-    rows.forEach(function (row, index) {
-      var tr = table.insertRow();
-      row.forEach(function (value) {
-        var el = document.createElement(index === 0 ? 'th' : 'td');
-        el.textContent = value;
-        tr.appendChild(el);
+    var add = function (tr, tag, text, className, span) {
+      var el = document.createElement(tag);
+      el.textContent = text;
+      if (className) el.className = className;
+      if (span > 1) el.colSpan = span;
+      tr.appendChild(el);
+    };
+    var top = table.insertRow();
+    var head = table.insertRow();
+    add(top, 'th', '');
+    add(head, 'th', 'Date');
+    report.groups.forEach(function (group) {
+      add(top, 'th', group.name, 'group', group.columns.length);
+      group.columns.forEach(function (q, i) {
+        add(head, 'th', q.label.trim() + ' (' + typeName(q) + ')', i === 0 ? 'start' : '');
       });
     });
-    $('csv').value = delimited(rows, ',');
+    report.weeks.forEach(function (week) {
+      week.days.forEach(function (day, index) {
+        var tr = table.insertRow();
+        if (index === 0) tr.className = 'week-start';
+        var answers = entries[toKey(day)];
+        add(tr, 'td', formatDate(day));
+        report.groups.forEach(function (group) {
+          group.columns.forEach(function (q, i) {
+            add(tr, 'td', String(cell(q, answers)), i === 0 ? 'start' : '');
+          });
+        });
+      });
+    });
+    $('text').value = delimited(flatRows(report), '\t');
     $('status').textContent = '';
     $('report').hidden = false;
     $('share').hidden = !canShare();
@@ -288,12 +368,314 @@
     }
   }
 
-  function csvFile() {
-    return new File(['﻿' + delimited(current.rows, ',')], current.name, { type: 'text/csv' });
+  // -------------------------------------------------------------------- xlsx
+  //
+  // A small .xlsx writer: the workbook parts are built as XML strings and
+  // stored (uncompressed) in a zip. Strings here are "binary strings", one
+  // character per byte.
+
+  function utf8(text) { return unescape(encodeURIComponent(text)); }
+
+  function xmlText(text) {
+    return String(text).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  var CRC_TABLE = (function () {
+    var table = [];
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+      table[n] = c >>> 0;
+    }
+    return table;
+  })();
+
+  function crc32(bytes) {
+    var c = 0xFFFFFFFF;
+    for (var i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes.charCodeAt(i)) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function u16(n) { return String.fromCharCode(n & 0xFF, (n >>> 8) & 0xFF); }
+  function u32(n) { return u16(n & 0xFFFF) + u16((n >>> 16) & 0xFFFF); }
+
+  // files: [{ name, data }] with data as UTF-8 binary strings.
+  function zip(files) {
+    var now = new Date();
+    var time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+    var date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    var body = '';
+    var directory = '';
+    files.forEach(function (file) {
+      var name = utf8(file.name);
+      var crc = crc32(file.data);
+      var size = file.data.length;
+      var shared = u16(20) + u16(0x0800) + u16(0) + u16(time) + u16(date) +
+        u32(crc) + u32(size) + u32(size) + u16(name.length) + u16(0);
+      directory += 'PK\x01\x02' + u16(20) + shared + u16(0) + u16(0) + u16(0) + u32(0) +
+        u32(body.length) + name;
+      body += 'PK\x03\x04' + shared + name + file.data;
+    });
+    return body + directory + 'PK\x05\x06' + u16(0) + u16(0) + u16(files.length) +
+      u16(files.length) + u32(directory.length) + u32(body.length) + u16(0);
+  }
+
+  // Deduplicated fonts, borders and cell formats for styles.xml.
+  function StyleSheet() {
+    this.fonts = [];
+    this.borders = [];
+    this.xfs = [];
+    this.index = {};
+    this.get({});
+  }
+  StyleSheet.prototype.add = function (list, xml) {
+    var found = list.indexOf(xml);
+    if (found >= 0) return found;
+    list.push(xml);
+    return list.length - 1;
+  };
+  // spec: { size, bold, h, v, rotate, wrap, border: { left, right, top, bottom } }
+  StyleSheet.prototype.get = function (spec) {
+    var font = this.add(this.fonts, '<font>' + (spec.bold ? '<b/>' : '') + '<sz val="' + (spec.size || 11) +
+      '"/><name val="Arial"/><family val="2"/></font>');
+    var sides = spec.border || {};
+    var border = this.add(this.borders, '<border>' + ['left', 'right', 'top', 'bottom'].map(function (side) {
+      return sides[side] ? '<' + side + ' style="' + sides[side] + '"><color indexed="64"/></' + side + '>'
+        : '<' + side + '/>';
+    }).join('') + '<diagonal/></border>');
+    var align = (spec.h ? ' horizontal="' + spec.h + '"' : '') + (spec.v ? ' vertical="' + spec.v + '"' : '') +
+      (spec.rotate ? ' textRotation="90"' : '') + (spec.wrap ? ' wrapText="1"' : '');
+    return this.add(this.xfs, '<xf numFmtId="0" fontId="' + font + '" fillId="0" borderId="' + border +
+      '" xfId="0" applyFont="1" applyBorder="1"' + (align ? ' applyAlignment="1"><alignment' + align + '/></xf>' : '/>'));
+  };
+  StyleSheet.prototype.xml = function () {
+    var list = function (tag, items) { return '<' + tag + ' count="' + items.length + '">' + items.join('') + '</' + tag + '>'; };
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+      '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      list('fonts', this.fonts) +
+      '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+      list('borders', this.borders) +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      list('cellXfs', this.xfs) +
+      '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  };
+
+  function columnName(n) {
+    var name = '';
+    for (; n > 0; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + (n - 1) % 26) + name;
+    return name;
+  }
+
+  function Sheet() {
+    this.rows = {};
+    this.heights = {};
+    this.merges = [];
+    this.breaks = [];
+  }
+  Sheet.prototype.set = function (row, col, value, style) {
+    (this.rows[row] = this.rows[row] || {})[col] = { value: value, style: style };
+  };
+  Sheet.prototype.merge = function (row1, col1, row2, col2) {
+    if (row1 !== row2 || col1 !== col2) {
+      this.merges.push(columnName(col1) + row1 + ':' + columnName(col2) + row2);
+    }
+  };
+  Sheet.prototype.xml = function (lastColumn) {
+    var self = this;
+    var rowNumbers = Object.keys(this.rows).map(Number).sort(function (a, b) { return a - b; });
+    var data = rowNumbers.map(function (r) {
+      var cells = self.rows[r];
+      var cols = Object.keys(cells).map(Number).sort(function (a, b) { return a - b; });
+      return '<row r="' + r + '"' + (self.heights[r] ? ' ht="' + self.heights[r] + '" customHeight="1"' : '') + '>' +
+        cols.map(function (c) {
+          var item = cells[c];
+          var ref = ' r="' + columnName(c) + r + '" s="' + item.style + '"';
+          if (item.value === '' || item.value === null || item.value === undefined) return '<c' + ref + '/>';
+          if (typeof item.value === 'number') return '<c' + ref + '><v>' + item.value + '</v></c>';
+          return '<c' + ref + ' t="inlineStr"><is><t xml:space="preserve">' + xmlText(item.value) + '</t></is></c>';
+        }).join('') + '</row>';
+    }).join('');
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' +
+      '<sheetViews><sheetView workbookViewId="0" showGridLines="0"/></sheetViews>' +
+      '<sheetFormatPr defaultRowHeight="15"/>' +
+      '<cols><col min="1" max="1" width="8.5" customWidth="1"/>' +
+      (lastColumn > 1 ? '<col min="2" max="' + lastColumn + '" width="6" customWidth="1"/>' : '') + '</cols>' +
+      '<sheetData>' + data + '</sheetData>' +
+      (this.merges.length ? '<mergeCells count="' + this.merges.length + '">' +
+        this.merges.map(function (ref) { return '<mergeCell ref="' + ref + '"/>'; }).join('') + '</mergeCells>' : '') +
+      '<printOptions horizontalCentered="1"/>' +
+      '<pageMargins left="0.25" right="0.25" top="0.3" bottom="0.3" header="0.3" footer="0.3"/>' +
+      '<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>' +
+      (this.breaks.length ? '<rowBreaks count="' + this.breaks.length + '" manualBreakCount="' + this.breaks.length + '">' +
+        this.breaks.map(function (r) { return '<brk id="' + r + '" max="16383" man="1"/>'; }).join('') + '</rowBreaks>' : '') +
+      '</worksheet>';
+  };
+
+  // Lays the report out like the "DiaryCard (print this)" sheet of the RO
+  // diary card: a block per week with the categories side by side, question
+  // names turned on their side, and MON..SUN down the left.
+  function buildXlsx(report) {
+    var styles = new StyleSheet();
+    var sheet = new Sheet();
+    var MEDIUM = 'medium';
+    var THIN = 'thin';
+
+    // Column positions. Column 1 holds the day names.
+    var layout = [];
+    var col = 2;
+    report.groups.forEach(function (group) {
+      layout.push({ group: group, first: col, last: col + group.columns.length - 1 });
+      col += group.columns.length;
+    });
+    var lastColumn = col - 1;
+
+    function sides(c, top, bottom) {
+      var edge = { left: THIN, right: THIN, top: top || THIN, bottom: bottom || THIN };
+      if (c === 1) edge.left = MEDIUM;
+      layout.forEach(function (part) {
+        if (c === part.first) edge.left = MEDIUM;
+        if (c === part.last) edge.right = MEDIUM;
+      });
+      return edge;
+    }
+
+    function label(q, group) {
+      var text = q.label.trim();
+      return group.id === 0 || q.type !== 1 ? text : text + ' (Y/N)';
+    }
+
+    var longest = 0;
+    layout.forEach(function (part) {
+      part.group.columns.forEach(function (q) { longest = Math.max(longest, label(q, part.group).length); });
+    });
+    // Rotated names wrap over about two lines in a 6-wide column.
+    var labelHeight = Math.min(250, Math.max(80, Math.ceil(longest * 3.6 + 14)));
+    var groupHeight = 15;
+    layout.forEach(function (part) {
+      if (part.group.id === 0) return;
+      var perLine = Math.max(4, (part.last - part.first + 1) * 6);
+      groupHeight = Math.max(groupHeight, 15 * Math.ceil(part.group.name.length / perLine));
+    });
+
+    sheet.set(1, 1, 'Radically Open DBT Diary Card', styles.get({ size: 20, bold: true }));
+    sheet.heights[1] = 32;
+
+    var row = 3;
+    report.weeks.forEach(function (week, weekIndex) {
+      sheet.set(row, 1, 'Card Start Date: ' + formatDate(week.start), styles.get({}));
+      sheet.heights[row] = 21;
+
+      // Category row: answer types over the daily block, category names over the others.
+      var top = row + 1;
+      sheet.heights[top] = groupHeight;
+      sheet.set(top, 1, '', styles.get({ border: sides(1, MEDIUM) }));
+      layout.forEach(function (part) {
+        part.group.columns.forEach(function (q, i) {
+          var c = part.first + i;
+          if (part.group.id === 0) {
+            sheet.set(top, c, '(' + typeName(q) + ')', styles.get({ size: 9, h: 'center', v: 'bottom', border: sides(c, MEDIUM) }));
+          } else {
+            sheet.set(top, c, i === 0 ? part.group.name : '',
+              styles.get({ bold: true, h: 'center', v: 'center', wrap: true, border: sides(c, MEDIUM) }));
+          }
+        });
+        if (part.group.id !== 0) sheet.merge(top, part.first, top, part.last);
+      });
+
+      // Question names, turned on their side.
+      var names = row + 2;
+      sheet.heights[names] = labelHeight;
+      sheet.set(names, 1, 'Day', styles.get({ bold: true, size: 12, h: 'center', rotate: true, wrap: true, border: sides(1) }));
+      layout.forEach(function (part) {
+        part.group.columns.forEach(function (q, i) {
+          var c = part.first + i;
+          sheet.set(names, c, label(q, part.group),
+            styles.get({ bold: true, size: 11, h: 'center', rotate: true, wrap: true, border: sides(c) }));
+        });
+      });
+
+      week.days.forEach(function (day, d) {
+        var r = row + 3 + d;
+        var bottom = d === 6 ? MEDIUM : THIN;
+        var answers = entries[toKey(day)];
+        sheet.heights[r] = 18;
+        sheet.set(r, 1, CARD_DAYS[day.getDay()], styles.get({ bold: true, v: 'center', border: sides(1, THIN, bottom) }));
+        layout.forEach(function (part) {
+          part.group.columns.forEach(function (q, i) {
+            var c = part.first + i;
+            sheet.set(r, c, cell(q, answers), styles.get({ h: 'center', v: 'center', border: sides(c, THIN, bottom) }));
+          });
+        });
+      });
+
+      row += 11;
+      if (weekIndex < report.weeks.length - 1) sheet.breaks.push(row - 1);
+    });
+
+    // Category descriptions, so the card can be read on its own.
+    var described = report.groups.filter(function (group) { return group.note; });
+    if (described.length) {
+      var noteEnd = Math.max(lastColumn, 24);
+      sheet.set(row, 1, 'Categories', styles.get({ bold: true, size: 12 }));
+      row++;
+      described.forEach(function (group) {
+        var lines = group.note.split(/\r?\n/).reduce(function (total, line) {
+          return total + Math.max(1, Math.ceil(line.length / ((noteEnd - 4) * 6.5)));
+        }, 0);
+        sheet.heights[row] = Math.max(15 * Math.ceil(group.name.length / 30), 15 * lines) + 4;
+        sheet.set(row, 1, group.name, styles.get({ bold: true, v: 'top', wrap: true }));
+        sheet.merge(row, 1, row, 4);
+        sheet.set(row, 5, group.note, styles.get({ v: 'top', wrap: true }));
+        sheet.merge(row, 5, row, noteEnd);
+        row++;
+      });
+    }
+
+    var NS = 'http://schemas.openxmlformats.org/';
+    return zip([
+      { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+        '<Types xmlns="' + NS + 'package/2006/content-types">' +
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+        '<Default Extension="xml" ContentType="application/xml"/>' +
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+        '</Types>' },
+      { name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+        '<Relationships xmlns="' + NS + 'package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="' + NS + 'officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+        '</Relationships>' },
+      { name: 'xl/workbook.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+        '<workbook xmlns="' + NS + 'spreadsheetml/2006/main" xmlns:r="' + NS + 'officeDocument/2006/relationships">' +
+        '<sheets><sheet name="Diary Card" sheetId="1" r:id="rId1"/></sheets></workbook>' },
+      { name: 'xl/_rels/workbook.xml.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+        '<Relationships xmlns="' + NS + 'package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="' + NS + 'officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+        '<Relationship Id="rId2" Type="' + NS + 'officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+        '</Relationships>' },
+      { name: 'xl/worksheets/sheet1.xml', data: utf8(sheet.xml(lastColumn)) },
+      { name: 'xl/styles.xml', data: utf8(styles.xml()) }
+    ]);
+  }
+
+  // ------------------------------------------------------------------ export
+
+  function xlsxBytes() {
+    var binary = buildXlsx(current);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return { binary: binary, bytes: bytes };
+  }
+  function xlsxFile() {
+    return new File([xlsxBytes().bytes], current.name, { type: XLSX_TYPE });
   }
   function canShare() {
     try {
-      return !!(navigator.canShare && navigator.canShare({ files: [csvFile()] }));
+      return !!(navigator.canShare && navigator.canShare({ files: [xlsxFile()] }));
     } catch (e) {
       return false;
     }
@@ -301,37 +683,43 @@
 
   $('weekReport').onclick = function () {
     var start = fromKey($('week').value);
-    var end = addDays(start, 6);
-    showReport('ro-diary-' + isoDate(start) + '-to-' + isoDate(end) + '.csv', buildRows(start, end));
+    showReport(buildReport('ro-diary-' + isoDate(start) + '.xlsx', start, 1));
   };
 
   $('allReport').onclick = function () {
     var dates = entryDates();
     if (!dates.length) {
-      showReport('ro-diary-all.csv', [['Date'].concat(columnsFor([]).map(function (q) { return q.label; }))]);
+      showReport(buildReport('ro-diary-all.xlsx', weekStartOf(new Date()), 1));
       $('status').textContent = 'Nothing has been recorded yet.';
       return;
     }
-    showReport('ro-diary-all.csv', buildRows(fromKey(dates[0]), fromKey(dates[dates.length - 1])));
+    var first = weekStartOf(fromKey(dates[0]));
+    var last = weekStartOf(fromKey(dates[dates.length - 1]));
+    var weeks = Math.round((last - first) / (7 * 24 * 3600 * 1000)) + 1;
+    showReport(buildReport('ro-diary-all.xlsx', first, weeks));
   };
 
   $('download').onclick = function () {
+    // A data: URL (not blob:) so the phone app can read the file itself. The
+    // name parameter carries the file name for apps that do not get it from
+    // the download attribute.
     var link = document.createElement('a');
-    link.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent('﻿' + delimited(current.rows, ','));
+    link.href = 'data:' + XLSX_TYPE + ';name=' + encodeURIComponent(current.name) + ';base64,' +
+      btoa(xlsxBytes().binary);
     link.download = current.name;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    $('status').textContent = 'If no download starts, use Copy for spreadsheet or copy the text below.';
+    $('status').textContent = 'If no save dialog opens, your Pebble app cannot save files from here. Use Copy for spreadsheet instead.';
   };
 
   $('share').onclick = function () {
-    navigator.share({ files: [csvFile()], title: current.name }).catch(function () {});
+    navigator.share({ files: [xlsxFile()], title: current.name }).catch(function () {});
   };
 
   $('copy').onclick = function () {
     // Tab-separated text pastes straight into cells in Sheets, Excel and Numbers.
-    var text = delimited(current.rows, '\t');
+    var text = $('text').value;
     var done = function (ok) {
       $('status').textContent = ok
         ? 'Copied. Paste into a spreadsheet.'
@@ -422,8 +810,29 @@
     });
     remove.className = 'remove';
     row.appendChild(remove);
-
     wrap.appendChild(row);
+
+    // Moving a question keeps its id, so its past answers move with it.
+    var moveRow = document.createElement('div');
+    moveRow.className = 'row';
+    var category = document.createElement('select');
+    category.setAttribute('aria-label', 'Category');
+    CATEGORIES.forEach(function (cat) {
+      if (cat.id === 0) return;
+      var option = document.createElement('option');
+      option.value = String(cat.id);
+      option.textContent = 'In ' + cat.name;
+      category.appendChild(option);
+    });
+    category.value = String(question.section);
+    category.onchange = function () {
+      questions.splice(questions.indexOf(question), 1);
+      question.section = Number(category.value);
+      questions.push(question);
+      renderQuestions();
+    };
+    moveRow.appendChild(category);
+    wrap.appendChild(moveRow);
     return wrap;
   }
 
@@ -455,19 +864,31 @@
     };
   });
 
+  CATEGORIES.forEach(function (cat) {
+    var area = $('note' + cat.id);
+    area.value = notes[cat.id];
+    area.oninput = function () { notes[cat.id] = area.value; };
+  });
+
   // -------------------------------------------------------------------- save
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
 
   $('save').onclick = function () {
     var time = ($('reminderTime').value || '21:00').split(':');
+    var categoryNotes = {};
+    CATEGORIES.forEach(function (cat) { categoryNotes[cat.id] = notes[cat.id].trim().slice(0, MAX_NOTE); });
     var result = {
       reminderEnabled: $('reminderEnabled').checked,
       hour: Number(time[0]),
       minute: Number(time[1]),
       snooze: Number($('snooze').value),
       weekStart: Number($('weekStart').value),
-      questions: questions.filter(function (q) { return q.label.trim(); })
+      categoryNotes: categoryNotes,
+      // Grouped by category, so the watch asks them in the order shown here.
+      questions: [1, 2].reduce(function (all, section) {
+        return all.concat(questions.filter(function (q) { return q.section === section && q.label.trim(); }));
+      }, [])
     };
     if (standalone) {
       alert('Preview only. This would be saved:\n\n' + JSON.stringify(result, null, 2));
@@ -485,6 +906,7 @@
     var sample = {
       settings: {
         reminderEnabled: true, hour: 21, minute: 0, snooze: 15, weekStart: 1,
+        categoryNotes: { 1: 'What went on inside: thoughts, body sensations and emotions I noticed.' },
         questions: [
           { id: 10, section: 1, type: 0, label: 'Shame' },
           { id: 11, section: 1, type: 0, label: 'Urge to walk away' },

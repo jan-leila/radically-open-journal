@@ -15,6 +15,7 @@ var DIRTY_KEY = 'configDirty';
 
 var MAX_CUSTOM = 24;
 var MAX_LABEL_BYTES = 63;
+var MAX_NOTE = 500;
 var FIRST_CUSTOM_ID = 10;
 var MAX_SEND_ATTEMPTS = 3;
 
@@ -40,6 +41,7 @@ function loadSettings() {
   if (typeof settings.weekStart !== 'number') settings.weekStart = 1;
   if (typeof settings.nextId !== 'number') settings.nextId = FIRST_CUSTOM_ID;
   if (!(settings.questions instanceof Array)) settings.questions = [];
+  if (!settings.categoryNotes || typeof settings.categoryNotes !== 'object') settings.categoryNotes = {};
   return settings;
 }
 
@@ -182,6 +184,16 @@ function applyConfig(result) {
   settings.snooze = clampInt(result.snooze, 1, 120, settings.snooze);
   settings.weekStart = clampInt(result.weekStart, 0, 6, settings.weekStart);
 
+  // Category descriptions only live on the phone, for the settings page and reports.
+  if (result.categoryNotes && typeof result.categoryNotes === 'object') {
+    var notes = {};
+    for (var section = 0; section <= 2; section++) {
+      var note = String(result.categoryNotes[section] || '').replace(/^\s+|\s+$/g, '').slice(0, MAX_NOTE);
+      if (note) notes[section] = note;
+    }
+    settings.categoryNotes = notes;
+  }
+
   var previous = {};
   var i;
   for (i = 0; i < settings.questions.length; i++) {
@@ -213,6 +225,15 @@ function applyConfig(result) {
       });
     }
   }
+
+  // The watch asks questions in list order, so keep each category together.
+  var grouped = [];
+  for (var s = 1; s <= 2; s++) {
+    for (i = 0; i < questions.length; i++) {
+      if (questions[i].section === s) grouped.push(questions[i]);
+    }
+  }
+  questions = grouped;
 
   // Removed questions are kept as archived so past answers still export with a name.
   for (i = 0; i < settings.questions.length; i++) {

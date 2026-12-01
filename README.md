@@ -15,15 +15,23 @@ the end of each day; the phone keeps the history and turns it into spreadsheets.
   prescribed meds (yes/no), other drugs & alcohol (yes/no). After that come two
   sections you fill in yourself from the settings page on the phone:
   *Thoughts, Sensations, Emotions* and *Social Signaling* (up to 24 questions
-  between them, each either a 0-5 rating or yes/no).
+  between them, each either a 0-5 rating or yes/no). A question can be moved to
+  the other category and keeps its past answers. Each category, Daily
+  included, can have a description to remind you what it means to you; it is
+  shown on the settings page and in reports.
 - **Reminder.** At the time you pick the watch buzzes and offers Snooze (Up),
   Start (Select) or Ignore (Down). If nobody answers within two minutes it
   snoozes by itself, up to three times. It uses the watch's wakeup alarm, so it
   works with the phone out of range.
-- **Reports.** The settings page builds a spreadsheet for any week, or for the
-  entire dataset: one row per day (`Mon Nov 23rd 2026`), one column per
-  question. Download it as `.csv`, share it, or copy it and paste straight into
-  a spreadsheet.
+- **Reports.** The settings page builds a report for any week, or for the
+  entire dataset. **Save .xlsx** writes a spreadsheet laid out like the paper
+  RO diary card ("DiaryCard (print this)"): one card per week with MON-SUN down
+  the side, the questions grouped under their category in settings order, and
+  the category descriptions underneath. It prints landscape, one week per page.
+  On Android the Pebble app has to handle the download for this to work (the
+  Gravel fork's `settings-page-downloads` branch does). **Copy for
+  spreadsheet** copies the same data as plain rows (a category row, a question
+  row, one row per day) to paste into any spreadsheet.
 
 A card filled in before 4am counts for the previous day, so snoozing past
 midnight does not put the entry on the wrong date.
@@ -79,6 +87,6 @@ the app is opened with the phone connected. Nothing is sent to any server: the
 settings page is bundled into the app (`wscript` embeds `config/index.html` at
 build time) and reports are generated on the phone.
 
-Removing a question keeps its past answers; it still gets a column in any
-report covering days that have answers for it. A question's answer type cannot
+Removing a question keeps its past answers; it still gets a column, in its
+last category, in any report covering days that have answers for it. A question's answer type cannot
 be changed after it is saved, for the same reason. Remove it and add a new one.
