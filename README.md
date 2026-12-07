@@ -16,9 +16,9 @@ the end of each day; the phone keeps the history and turns it into spreadsheets.
   sections you fill in yourself from the settings page on the phone:
   *Thoughts, Sensations, Emotions* and *Social Signaling* (up to 24 questions
   between them, each either a 0-5 rating or yes/no). A question can be moved to
-  the other category and keeps its past answers. Each category, Daily
-  included, can have a description to remind you what it means to you; it is
-  shown on the settings page and in reports.
+  the other category and keeps its past answers. Every item, the three daily
+  ones included, can have a description to remind you what it means to you; it
+  is shown on the settings page and in a key under the report.
 - **Reminder.** At the time you pick the watch buzzes and offers Snooze (Up),
   Start (Select) or Ignore (Down). If nobody answers within two minutes it
   snoozes by itself, up to three times. It uses the watch's wakeup alarm, so it
@@ -27,7 +27,7 @@ the end of each day; the phone keeps the history and turns it into spreadsheets.
   entire dataset. **Save .xlsx** writes a spreadsheet laid out like the paper
   RO diary card ("DiaryCard (print this)"): one card per week with MON-SUN down
   the side, the questions grouped under their category in settings order, and
-  the category descriptions underneath. It prints landscape, one week per page.
+  a key with the item descriptions underneath. It prints landscape, one week per page.
   On Android the Pebble app has to handle the download for this to work (the
   Gravel fork's `settings-page-downloads` branch does). **Copy for
   spreadsheet** copies the same data as plain rows (a category row, a question

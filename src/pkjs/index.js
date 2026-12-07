@@ -41,8 +41,12 @@ function loadSettings() {
   if (typeof settings.weekStart !== 'number') settings.weekStart = 1;
   if (typeof settings.nextId !== 'number') settings.nextId = FIRST_CUSTOM_ID;
   if (!(settings.questions instanceof Array)) settings.questions = [];
-  if (!settings.categoryNotes || typeof settings.categoryNotes !== 'object') settings.categoryNotes = {};
+  if (!settings.fixedNotes || typeof settings.fixedNotes !== 'object') settings.fixedNotes = {};
   return settings;
+}
+
+function cleanNote(value) {
+  return String(value || '').replace(/^\s+|\s+$/g, '').slice(0, MAX_NOTE);
 }
 
 function clampInt(value, min, max, fallback) {
@@ -184,15 +188,18 @@ function applyConfig(result) {
   settings.snooze = clampInt(result.snooze, 1, 120, settings.snooze);
   settings.weekStart = clampInt(result.weekStart, 0, 6, settings.weekStart);
 
-  // Category descriptions only live on the phone, for the settings page and reports.
-  if (result.categoryNotes && typeof result.categoryNotes === 'object') {
+  // Item descriptions only live on the phone, for the settings page and reports.
+  // The fixed daily questions (ids 1-3) keep theirs here; custom ones carry a note.
+  if (result.fixedNotes && typeof result.fixedNotes === 'object') {
     var notes = {};
-    for (var section = 0; section <= 2; section++) {
-      var note = String(result.categoryNotes[section] || '').replace(/^\s+|\s+$/g, '').slice(0, MAX_NOTE);
-      if (note) notes[section] = note;
+    for (var id = 1; id <= 3; id++) {
+      var note = cleanNote(result.fixedNotes[id]);
+      if (note) notes[id] = note;
     }
-    settings.categoryNotes = notes;
+    settings.fixedNotes = notes;
   }
+  // Replaced by the per-item descriptions above.
+  delete settings.categoryNotes;
 
   var previous = {};
   var i;
@@ -214,14 +221,16 @@ function applyConfig(result) {
         id: existing.id,
         section: incoming[i].section === 2 ? 2 : 1,
         type: existing.type,
-        label: label
+        label: label,
+        note: cleanNote(incoming[i].note)
       });
     } else {
       questions.push({
         id: settings.nextId++,
         section: incoming[i].section === 2 ? 2 : 1,
         type: incoming[i].type === 1 ? 1 : 0,
-        label: label
+        label: label,
+        note: cleanNote(incoming[i].note)
       });
     }
   }
@@ -239,7 +248,7 @@ function applyConfig(result) {
   for (i = 0; i < settings.questions.length; i++) {
     var old = settings.questions[i];
     if (!kept[old.id]) {
-      questions.push({ id: old.id, section: old.section, type: old.type, label: old.label, archived: true });
+      questions.push({ id: old.id, section: old.section, type: old.type, label: old.label, note: old.note, archived: true });
     }
   }
 

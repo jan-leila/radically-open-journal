@@ -38,9 +38,8 @@
   }
   button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
   button:disabled { opacity: 0.4; }
-  textarea.note { display: block; width: 100%; min-height: 64px; margin: 0 0 12px; font-size: 15px; resize: vertical; }
-  ul.fixed { margin: 0; padding-left: 20px; }
-  ul.fixed span { color: var(--muted); font-size: 14px; }
+  textarea.note { display: block; width: 100%; min-height: 42px; height: 42px; margin-top: 8px; font-size: 15px; resize: vertical; }
+  .fixed .name span { color: var(--muted); font-size: 14px; }
   .question { padding: 10px 0; border-top: 1px solid var(--line); }
   .question:first-child { border-top: 0; }
   .question input[type=text] { width: 100%; }
@@ -92,19 +91,13 @@
 
   <section>
     <h2>Daily</h2>
-    <p class="hint">Always asked first.</p>
-    <textarea class="note" id="note0" maxlength="500" placeholder="Description: what this category means to you" aria-label="Description of Daily"></textarea>
-    <ul class="fixed">
-      <li>Urge to commit suicide <span>(0&ndash;5)</span></li>
-      <li>Taken prescribed meds <span>(yes / no)</span></li>
-      <li>Other drugs &amp; alcohol <span>(yes / no)</span></li>
-    </ul>
+    <p class="hint">Always asked first. Each item can have a description to remind you what it means.</p>
+    <div id="list0" class="fixed"></div>
   </section>
 
   <section>
     <h2>Thoughts, Sensations, Emotions</h2>
-    <p class="hint">What you want to track each day in this part of the card.</p>
-    <textarea class="note" id="note1" maxlength="500" placeholder="Description: what this category means to you" aria-label="Description of Thoughts, Sensations, Emotions"></textarea>
+    <p class="hint">What you want to track each day in this part of the card. Each item can have a description to remind you what it means.</p>
     <div id="list1"></div>
     <button type="button" class="add" data-section="1">Add a question</button>
   </section>
@@ -112,14 +105,13 @@
   <section>
     <h2>Social Signaling</h2>
     <p class="hint">Social signaling behaviours you want to track each day.</p>
-    <textarea class="note" id="note2" maxlength="500" placeholder="Description: what this category means to you" aria-label="Description of Social Signaling"></textarea>
     <div id="list2"></div>
     <button type="button" class="add" data-section="2">Add a question</button>
   </section>
 
   <section>
     <h2>Reports</h2>
-    <p class="hint">Laid out like the paper RO diary card: one card per week, questions grouped by category, category descriptions underneath. Reports use what is already saved, including questions you have since removed.</p>
+    <p class="hint">Laid out like the paper RO diary card: one card per week, questions grouped by category, item descriptions underneath. Reports use what is already saved, including questions you have since removed.</p>
     <label class="field"><span>Week starts on</span>
       <select id="weekStart">
         <option value="1">Monday</option>
@@ -178,15 +170,17 @@
   var state = standalone ? sampleState() : injected;
   var settings = state.settings;
   var entries = state.entries || {};
-  var notes = {};
-  CATEGORIES.forEach(function (cat) {
-    var saved = settings.categoryNotes && settings.categoryNotes[cat.id];
-    notes[cat.id] = typeof saved === 'string' ? saved : '';
+  function noteOf(value) { return typeof value === 'string' ? value : ''; }
+
+  // The fixed daily questions with their descriptions, which are kept by id.
+  var fixed = FIXED.map(function (q) {
+    var saved = settings.fixedNotes && settings.fixedNotes[q.id];
+    return { id: q.id, section: 0, type: q.type, label: q.label, note: noteOf(saved) };
   });
 
   // Questions being edited. Archived ones are only used for report headings.
   var questions = settings.questions.filter(function (q) { return !q.archived; })
-    .map(function (q) { return { id: q.id, section: q.section, type: q.type, label: q.label }; });
+    .map(function (q) { return { id: q.id, section: q.section, type: q.type, label: q.label, note: noteOf(q.note) }; });
 
   var current = null; // the report on screen
 
@@ -238,7 +232,7 @@
     return CATEGORIES.map(function (cat) {
       var columns;
       if (cat.id === 0) {
-        columns = FIXED.slice();
+        columns = fixed.slice();
       } else {
         columns = questions.filter(function (q) { return q.section === cat.id && q.label.trim(); });
         // Removed questions still get a column when the period has answers for them.
@@ -246,7 +240,7 @@
           if (q.archived && used[q.id] && q.section === cat.id) columns.push(q);
         });
       }
-      return { id: cat.id, name: cat.name, note: notes[cat.id].trim(), columns: columns };
+      return { id: cat.id, name: cat.name, columns: columns };
     }).filter(function (group) { return group.columns.length; });
   }
 
@@ -329,6 +323,7 @@
       add(top, 'th', group.name, 'group', group.columns.length);
       group.columns.forEach(function (q, i) {
         add(head, 'th', q.label.trim() + ' (' + typeName(q) + ')', i === 0 ? 'start' : '');
+        if (noteOf(q.note).trim()) head.lastChild.title = q.note.trim();
       });
     });
     report.weeks.forEach(function (week) {
@@ -616,24 +611,36 @@
       if (weekIndex < report.weeks.length - 1) sheet.breaks.push(row - 1);
     });
 
-    // Category descriptions, so the card can be read on its own.
-    var described = report.groups.filter(function (group) { return group.note; });
-    if (described.length) {
-      var noteEnd = Math.max(lastColumn, 24);
-      sheet.set(row, 1, 'Categories', styles.get({ bold: true, size: 12 }));
+    // What each item means, so the card can be read on its own.
+    var noteEnd = Math.max(lastColumn, 24);
+    var perLine = (noteEnd - 4) * 6.5;
+    var keyed = false;
+    report.groups.forEach(function (group) {
+      var described = group.columns.filter(function (q) { return noteOf(q.note).trim(); });
+      if (!described.length) return;
+      if (!keyed) {
+        sheet.set(row, 1, 'Key', styles.get({ bold: true, size: 12 }));
+        sheet.heights[row] = 21;
+        row++;
+        keyed = true;
+      }
+      sheet.set(row, 1, group.name, styles.get({ bold: true, size: 9 }));
+      sheet.merge(row, 1, row, noteEnd);
       row++;
-      described.forEach(function (group) {
-        var lines = group.note.split(/\r?\n/).reduce(function (total, line) {
-          return total + Math.max(1, Math.ceil(line.length / ((noteEnd - 4) * 6.5)));
+      described.forEach(function (q) {
+        var name = label(q, group);
+        var note = q.note.trim();
+        var lines = note.split(/\r?\n/).reduce(function (total, line) {
+          return total + Math.max(1, Math.ceil(line.length / perLine));
         }, 0);
-        sheet.heights[row] = Math.max(15 * Math.ceil(group.name.length / 30), 15 * lines) + 4;
-        sheet.set(row, 1, group.name, styles.get({ bold: true, v: 'top', wrap: true }));
+        sheet.heights[row] = Math.max(15 * Math.ceil(name.length / 26), 15 * lines) + 4;
+        sheet.set(row, 1, name, styles.get({ bold: true, v: 'top', wrap: true }));
         sheet.merge(row, 1, row, 4);
-        sheet.set(row, 5, group.note, styles.get({ v: 'top', wrap: true }));
+        sheet.set(row, 5, note, styles.get({ v: 'top', wrap: true }));
         sheet.merge(row, 5, row, noteEnd);
         row++;
       });
-    }
+    });
 
     var NS = 'http://schemas.openxmlformats.org/';
     return zip([
@@ -833,7 +840,37 @@
     };
     moveRow.appendChild(category);
     wrap.appendChild(moveRow);
+    wrap.appendChild(noteArea(question));
     return wrap;
+  }
+
+  function noteArea(question) {
+    var area = document.createElement('textarea');
+    area.className = 'note';
+    area.maxLength = MAX_NOTE;
+    area.placeholder = 'Description: what this means to you';
+    area.setAttribute('aria-label', 'Description');
+    area.value = question.note;
+    area.oninput = function () { question.note = area.value; };
+    return area;
+  }
+
+  function renderFixed() {
+    var list = $('list0');
+    list.textContent = '';
+    fixed.forEach(function (question) {
+      var wrap = document.createElement('div');
+      wrap.className = 'question';
+      var name = document.createElement('div');
+      name.className = 'name';
+      name.textContent = question.label + ' ';
+      var type = document.createElement('span');
+      type.textContent = question.type === 1 ? '(yes / no)' : '(0–5)';
+      name.appendChild(type);
+      wrap.appendChild(name);
+      wrap.appendChild(noteArea(question));
+      list.appendChild(wrap);
+    });
   }
 
   function iconButton(text, label, disabled, onclick) {
@@ -857,17 +894,11 @@
   Array.prototype.forEach.call(document.querySelectorAll('.add'), function (button) {
     button.onclick = function () {
       var section = Number(button.getAttribute('data-section'));
-      questions.push({ id: null, section: section, type: 0, label: '' });
+      questions.push({ id: null, section: section, type: 0, label: '', note: '' });
       renderQuestions();
       var inputs = $('list' + section).querySelectorAll('input[type=text]');
       inputs[inputs.length - 1].focus();
     };
-  });
-
-  CATEGORIES.forEach(function (cat) {
-    var area = $('note' + cat.id);
-    area.value = notes[cat.id];
-    area.oninput = function () { notes[cat.id] = area.value; };
   });
 
   // -------------------------------------------------------------------- save
@@ -876,18 +907,21 @@
 
   $('save').onclick = function () {
     var time = ($('reminderTime').value || '21:00').split(':');
-    var categoryNotes = {};
-    CATEGORIES.forEach(function (cat) { categoryNotes[cat.id] = notes[cat.id].trim().slice(0, MAX_NOTE); });
+    var fixedNotes = {};
+    fixed.forEach(function (q) { fixedNotes[q.id] = q.note.trim().slice(0, MAX_NOTE); });
     var result = {
       reminderEnabled: $('reminderEnabled').checked,
       hour: Number(time[0]),
       minute: Number(time[1]),
       snooze: Number($('snooze').value),
       weekStart: Number($('weekStart').value),
-      categoryNotes: categoryNotes,
+      fixedNotes: fixedNotes,
       // Grouped by category, so the watch asks them in the order shown here.
       questions: [1, 2].reduce(function (all, section) {
-        return all.concat(questions.filter(function (q) { return q.section === section && q.label.trim(); }));
+        return all.concat(questions.filter(function (q) { return q.section === section && q.label.trim(); })
+          .map(function (q) {
+            return { id: q.id, section: q.section, type: q.type, label: q.label, note: q.note.trim().slice(0, MAX_NOTE) };
+          }));
       }, [])
     };
     if (standalone) {
@@ -906,9 +940,9 @@
     var sample = {
       settings: {
         reminderEnabled: true, hour: 21, minute: 0, snooze: 15, weekStart: 1,
-        categoryNotes: { 1: 'What went on inside: thoughts, body sensations and emotions I noticed.' },
+        fixedNotes: { 2: 'All doses taken at the right time.' },
         questions: [
-          { id: 10, section: 1, type: 0, label: 'Shame' },
+          { id: 10, section: 1, type: 0, label: 'Shame', note: 'Wanting to hide or disappear after being seen.' },
           { id: 11, section: 1, type: 0, label: 'Urge to walk away' },
           { id: 12, section: 2, type: 1, label: 'Pretended to be OK' },
           { id: 13, section: 2, type: 0, label: 'Old question', archived: true }
@@ -931,6 +965,7 @@
   if (!$('snooze').value) $('snooze').value = '15';
   $('weekStart').value = String(settings.weekStart);
   if (!$('weekStart').value) $('weekStart').value = '1';
+  renderFixed();
   renderQuestions();
   fillWeeks();
 })();
